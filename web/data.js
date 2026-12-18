@@ -1016,6 +1016,125 @@ var Data = (function () {
     });
   }
 
+  // MARK: - Browse: more titles, by streaming service and genre (LG and Samsung)
+
+  /**
+   * The rows of the Browse sheet, per kind: a TMDB genre id, or a keyword ('k' + id) where TMDB has no genre (sports).
+   * The names come from TMDB in the TV's language (/genre/…/list), the keyword's from our catalogues.
+   */
+  var BROWSE_ROWS = {
+    movie: [28, 12, 35, 18, 53, 27, 878, 10749, 80, 16, 10751, 99, 'k6075'],
+    tv: [10759, 35, 18, 80, 10765, 9648, 16, 10751, 10762, 10764, 99, 'k6075']
+  };
+  var BROWSE_FALLBACK = {28: 'Action', 12: 'Adventure', 35: 'Comedy', 18: 'Drama', 53: 'Thriller', 27: 'Horror',
+    878: 'Science Fiction', 10749: 'Romance', 80: 'Crime', 16: 'Animation', 10751: 'Family', 99: 'Documentary',
+    10759: 'Action & Adventure', 10765: 'Sci-Fi & Fantasy', 9648: 'Mystery', 10762: 'Kids', 10764: 'Reality'};
+  var BROWSE_KEPT = 6 * 3600000;   // a row's titles, as long as the picks' list
+  var browseIds = null, browseIdsAt = 0, browseNames = {}, browseCache = {};
+
+  /** done(map of service key → TMDB provider ids) for the services usable on this TV; asked once every 6 hours. */
+  function browseProviders(done) {
+    if (browseIds && Date.now() - browseIdsAt < BROWSE_KEPT) { done(null, browseIds); return; }
+    tmdb('/watch/providers/movie?language=' + lang() + '&watch_region=' + REGION, function (err, res) {
+      tmdb('/watch/providers/tv?language=' + lang() + '&watch_region=' + REGION, function (err2, res2) {
+        if (err && err2) { done(err); return; }
+        var all = (!err && res.results || []).concat(!err2 && res2.results || []), ids = {};
+        for (var i = 0; i < all.length; i++) {
+          var s = service(all[i].provider_name, all[i].provider_id);
+          if (!s || !usable(s[1])) continue;
+          ids[s[1]] = ids[s[1]] || [];
+          if (ids[s[1]].indexOf(all[i].provider_id) < 0) ids[s[1]].push(all[i].provider_id);
+        }
+        browseIds = ids;
+        browseIdsAt = Date.now();
+        done(null, ids);
+      });
+    });
+  }
+
+  /** done(err, [{key, name}]): the TV's streaming services that TMDB knows in this region, in SERVICES' order. */
+  function browseServices(done) {
+    browseProviders(function (err, ids) {
+      if (err) { done(err); return; }
+      var out = [];
+      for (var s = 0; s < SERVICES.length; s++) if (ids[SERVICES[s][1]]) out.push({key: SERVICES[s][1], name: SERVICES[s][4]});
+      done(null, out);
+    });
+  }
+
+  /** done([{id, name}]): the rows for a kind, without the ones Cartoons and anime or kids_picks leave out. */
+  function browseGenres(kind, done) {
+    function rows() {
+      var out = [], names = browseNames[kind + ':' + lang()] || {};
+      for (var i = 0; i < BROWSE_ROWS[kind].length; i++) {
+        var g = BROWSE_ROWS[kind][i];
+        if (g === ANIMATION && (Prefs.hideAnimation() || KIDS)) continue;
+        if (KIDS && KIDS_OUT.indexOf(g) >= 0) continue;
+        out.push({id: g, name: g === 'k6075' ? tr('genre|Sports') : genre(names[g] || BROWSE_FALLBACK[g])});
+      }
+      return out;
+    }
+    if (browseNames[kind + ':' + lang()]) { done(rows()); return; }
+    tmdb('/genre/' + kind + '/list?language=' + lang(), function (err, res) {
+      if (!err && res && res.genres) {
+        var names = {};
+        for (var i = 0; i < res.genres.length; i++) names[res.genres[i].id] = res.genres[i].name;
+        browseNames[kind + ':' + lang()] = names;
+      }
+      done(rows());
+    });
+  }
+
+  /** TMDB's request for one row: the most popular on `serviceKey` ('' for all the TV's services) in that genre. */
+  function browsePath(kind, serviceKey, row, ids) {
+    var providers = [];
+    for (var k in ids) if (ids.hasOwnProperty(k) && (!serviceKey || k === serviceKey)) providers = providers.concat(ids[k]);
+    if (!providers.length) return '';
+    var keyword = typeof row === 'string' && row.charAt(0) === 'k';
+    var out = (Prefs.hideAnimation() ? [ANIMATION] : []).concat(KIDS ? KIDS_OUT : []);
+    return '/discover/' + kind + '?language=' + lang() + '&watch_region=' + REGION
+        + '&with_watch_monetization_types=flatrate&include_adult=false&sort_by=popularity.desc'
+        + '&with_watch_providers=' + encodeURIComponent(providers.join('|'))
+        + (keyword ? '&with_keywords=' + row.slice(1) : '&with_genres=' + row)
+        + (out.length ? '&without_genres=' + out.join(',') : '')
+        + (kind === 'movie' ? '&vote_count.gte=20' : '&vote_count.gte=10')
+        + (KIDS && kind === 'movie' ? '&certification_country=BR&certification.lte=10' : '');
+  }
+
+  /**
+   * done(err, titles): a row of the Browse sheet, up to 20 titles with a poster. With one service picked, each title
+   * already knows its app; with all of them, browseResolve finds it when the title is opened.
+   */
+  function browseRow(kind, serviceKey, row, done) {
+    browseProviders(function (err, ids) {
+      if (err) { done(err); return; }
+      var path = browsePath(kind, serviceKey, row, ids);
+      if (!path) { done(null, []); return; }
+      var hit = browseCache[path];
+      if (hit && Date.now() - hit.at < BROWSE_KEPT) { done(null, hit.list); return; }
+      tmdb(path, function (e, res) {
+        if (e) { done(e); return; }
+        var list = [];
+        for (var i = 0; res.results && i < res.results.length; i++) {
+          var o = res.results[i];
+          if (!o.poster_path || (KIDS && (o.adult || badGenre(o.genre_ids)))) continue;
+          list.push({id: o.id, kind: kind, title: kind === 'movie' ? o.title : o.name, backdrop: o.backdrop_path || '',
+            poster: o.poster_path, meta: '', app: serviceKey || null, detailed: false});
+        }
+        kidsOnly(list, function (kept) {
+          browseCache[path] = {at: Date.now(), list: kept};
+          done(null, kept);
+        });
+      });
+    });
+  }
+
+  /** done(): a Browse title with its app (and details) from TMDB, when the row didn't say which service it's on. */
+  function browseResolve(p, done) {
+    if (p.app || p.detailed) { done(); return; }
+    details(p, function () { done(); });
+  }
+
   // MARK: - Picks without a key (TVmaze)
   //
   // TVmaze (tvmaze.com, data CC BY-SA 4.0) needs no account or key. Without a TMDB key, and only once switched on in
@@ -1232,6 +1351,10 @@ var Data = (function () {
     keyChanged: function () { KEY = Prefs.tmdbKey(); recsError = ''; failedAt = 0; refreshRecs(); changed(); },
     recsError: function () { return recsError; },
     picks: now,
+    browseServices: browseServices,
+    browseGenres: browseGenres,
+    browseRow: browseRow,
+    browseResolve: browseResolve,
     showcase: all,
     /** TMDB's pictures are paths, at the size asked for; TVmaze's are whole addresses, kept only at one size. */
     image: function (path, size) { return !path ? '' : path.charAt(0) === '/' ? 'https://image.tmdb.org/t/p/' + (size || 'w1280') + path : mazeImage(path); },

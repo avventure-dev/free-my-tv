@@ -425,11 +425,11 @@
 
   // MARK: - Focus
 
-  var Z = {TOP: 'top', CARDS: 'cards', SHELF: 'shelf', DRAWER: 'drawer', APPS: 'apps', SETTINGS: 'settings', EDIT: 'edit', LANG: 'lang', CITY: 'city', KEY: 'key', ABOUT: 'about'};
+  var Z = {TOP: 'top', CARDS: 'cards', SHELF: 'shelf', DRAWER: 'drawer', APPS: 'apps', BROWSE: 'browse', SETTINGS: 'settings', EDIT: 'edit', LANG: 'lang', CITY: 'city', KEY: 'key', ABOUT: 'about'};
   var st = {zone: Z.SHELF, top: 0, tab: 0, card: 0, shelf: 0, drawer: 0, grid: 0, row: 0, edit: 0, lang: 0, city: 0, key: 0};
   var cards = [];
 
-  function sheetOpen() { return st.zone === Z.APPS || st.zone === Z.SETTINGS || st.zone === Z.EDIT || st.zone === Z.LANG || st.zone === Z.CITY || st.zone === Z.KEY || st.zone === Z.ABOUT; }
+  function sheetOpen() { return st.zone === Z.APPS || st.zone === Z.BROWSE || st.zone === Z.SETTINGS || st.zone === Z.EDIT || st.zone === Z.LANG || st.zone === Z.CITY || st.zone === Z.KEY || st.zone === Z.ABOUT; }
 
   function updateFocus() {
     var i, list;
@@ -453,6 +453,7 @@
     for (i = 0; i < list.length; i++) setClass(list[i], 'focus', st.zone === Z.APPS && st.grid === i);
     var rows = Math.max(1, Math.ceil(others.length / 5)), r = Math.floor(st.grid / 5), first = Math.max(0, Math.min(rows - 3, r - 1));
     $('apps').lastChild.style.webkitTransform = $('apps').lastChild.style.transform = 'translateY(' + (-first * 239) + 'px)';
+    browseFocus();
     focusRows($('settings'), st.row, st.zone === Z.SETTINGS);
     focusRows($('shelfedit'), st.edit, st.zone === Z.EDIT);
     focusRows($('langpick'), st.lang, st.zone === Z.LANG);
@@ -557,7 +558,7 @@
     var same = list.length === cards.length;
     // The poster's address too: a style picked in Posters with ratings changes it for the same picks.
     for (var i = 0; same && i < list.length; i++) same = list[i].id === cards[i].id && list[i].backdrop === cards[i].backdrop && list[i].meta === cards[i].meta && Data.poster(list[i], 'w342') === cardArt[i];
-    if (same && holder.children.length === list.length) return;
+    if (same && holder.children.length === list.length + (browseOffered() ? 1 : 0)) return;
     cards = list;
     cardArt = [];
     holder.innerHTML = '';
@@ -575,9 +576,16 @@
       if (p.meta) el('div', 'meta', card, p.meta);
       hover(card, Z.CARDS, c);
     }
-    st.card = Math.min(st.card, Math.max(0, list.length - 1));
+    if (browseOffered()) {
+      var more = el('div', 'card see-more', holder);
+      var face = el('div', 'img', more);
+      forward(face);
+      el('div', 'label', face, tr('See more'));
+      hover(more, Z.CARDS, list.length);
+    }
+    st.card = Math.min(st.card, Math.max(0, holder.children.length - 1));
     if (!list.length && st.zone === Z.CARDS) st.zone = Z.SHELF;
-    backdrop(list.length ? Data.image(list[st.card].backdrop, 'w300') : '');
+    backdrop(list.length ? Data.image(list[Math.min(st.card, list.length - 1)].backdrop, 'w300') : '');
     updateFocus();
   }
 
@@ -606,7 +614,7 @@
   function layoutCards() {
     var holder = $('cards'), nodes = holder.children, left = 80, scroll = Math.max(0, st.card - 2) * 360;
     for (var i = 0; i < nodes.length; i++) {
-      var wide = i === st.card, w = wide ? 1040 : 320, n = nodes[i], at = left - scroll;
+      var wide = i === st.card && !!cards[i], w = wide ? 1040 : 320, n = nodes[i], at = left - scroll;
       startAt(n, left);
       n.style.width = w + 'px';
       setClass(n, 'wide', wide);
@@ -934,6 +942,7 @@
 
   function closeSheets() {
     setClass($('apps'), 'open', false);
+    setClass($('browse'), 'open', false);
     setClass($('settings'), 'open', false);
     setClass($('shelfedit'), 'open', false);
     setClass($('langpick'), 'open', false);
@@ -945,6 +954,195 @@
     langHint = null;
     st.zone = Z.SHELF;
     updateFocus();
+  }
+
+  // MARK: - Browse: more titles, by streaming service and genre
+
+  var BROWSE_TOP = 300, BROWSE_ROW_H = 400, POSTER_W = 230;
+  var browse = {kind: 'movie', service: '', services: [], chips: [], rows: [], gen: 0, opened: 0, failed: false};
+  var bst = {row: 1, chip: 0};   // row 0 is the chips; row r > 0 is browse.rows[r - 1], each keeping its own column
+
+  /** With a TMDB key (the picks come from TMDB): TVmaze's picks have no genres or services to browse. */
+  function browseOffered() { return Data.hasKey() && !Data.showsOnly(); }
+
+  function openBrowse(kind) {
+    browse.kind = kind || 'movie';
+    browse.service = '';
+    browse.services = [];
+    $('browse').firstChild.textContent = tr('Explore');
+    st.zone = Z.BROWSE;
+    setClass($('browse'), 'open', true);
+    var opened = ++browse.opened;
+    browse.gen++;
+    bst.chip = browse.kind === 'tv' ? 1 : 0;
+    renderBrowseChips();
+    Data.browseServices(function (err, list) {
+      if (opened !== browse.opened || st.zone !== Z.BROWSE) return;
+      if (!err) { browse.services = list; renderBrowseChips(); updateFocus(); }
+    });
+    loadBrowseRows();
+  }
+
+  function closeBrowse() {
+    browse.gen++;
+    browse.opened++;
+    setClass($('browse'), 'open', false);
+    st.zone = cards.length ? Z.CARDS : Z.SHELF;
+    updateFocus();
+  }
+
+  /** Movies and Shows, then All services and each of the TV's services: OK picks one of each group. */
+  function renderBrowseChips() {
+    var holder = $('browse').children[1];
+    holder.innerHTML = '';
+    browse.chips = [{kind: 'movie', label: tr('Movies')}, {kind: 'tv', label: tr('Shows')}, {service: '', label: tr('All services')}];
+    for (var s = 0; s < browse.services.length; s++) browse.chips.push({service: browse.services[s].key, label: I18N.name(browse.services[s].name)});
+    for (var i = 0; i < browse.chips.length; i++) {
+      var c = browse.chips[i], node = el('button', 'chip' + (i === 2 ? ' gap' : ''), holder, c.label);
+      setClass(node, 'on', c.kind ? c.kind === browse.kind : c.service === browse.service);
+      browseHover(node, 0, i);
+    }
+    bst.chip = Math.min(bst.chip, browse.chips.length - 1);
+  }
+
+  /** The genre rows for the kind and service picked, emptied and asked for again. */
+  function loadBrowseRows() {
+    var mine = browse.gen, holder = $('browse').lastChild;
+    holder.innerHTML = '';
+    browse.rows = [];
+    browse.failed = false;
+    bst.row = 1;
+    Data.browseGenres(browse.kind, function (genres) {
+      if (mine !== browse.gen) return;
+      for (var g = 0; g < genres.length; g++) {
+        var row = {id: genres[g].id, items: null, col: 0, node: el('div', 'brow', holder)};
+        el('div', 'blabel', row.node, genres[g].name);
+        row.strip = el('div', 'strip', row.node);
+        for (var k = 0; k < 7; k++) startAt(el('div', 'poster wait', row.strip), k * POSTER_W);
+        browse.rows.push(row);
+      }
+      fetchBrowseRows();
+      updateFocus();
+    });
+  }
+
+  /** The rows around the focused one, as they come into view: a TMDB request each, kept for 6 hours. */
+  function fetchBrowseRows() {
+    var mine = browse.gen, at = browseVisible().indexOf(bst.row - 1);
+    var want = browseVisible().slice(Math.max(0, at), Math.max(0, at) + 3);
+    for (var i = 0; i < want.length; i++) {
+      (function (row) {
+        if (row.items || row.asked) return;
+        row.asked = true;
+        Data.browseRow(browse.kind, browse.service, row.id, function (err, list) {
+          if (mine !== browse.gen) return;
+          row.items = err ? [] : list;
+          if (err && !browse.failed) { browse.failed = true; toast(trf("Couldn't reach TMDB: {error}", {error: err.message})); }
+          fillBrowseRow(row);
+          var at = bst.row > 0 && browse.rows[bst.row - 1];
+          if (at && at.items && !at.items.length) bst.row = browseNear(bst.row);   // the focused row came back empty
+          updateFocus();
+          fetchBrowseRows();   // an empty row moved the next ones into view
+        });
+      })(want[i]);
+    }
+  }
+
+  function fillBrowseRow(row) {
+    row.strip.innerHTML = '';
+    setClass(row.node, 'empty', !row.items.length);
+    for (var i = 0; i < row.items.length; i++) {
+      var p = row.items[i], node = el('div', 'poster', row.strip);
+      startAt(node, i * POSTER_W);
+      el('div', 'img', node).style.backgroundImage = 'url(' + Data.image(p.poster, 'w342') + ')';
+      el('div', 'name', node, I18N.name(p.title));
+      browseHover(node, browse.rows.indexOf(row) + 1, i);
+    }
+  }
+
+  /** Rows still loading or with titles, in order (an empty one is skipped and hidden). */
+  function browseVisible() {
+    var out = [];
+    for (var i = 0; i < browse.rows.length; i++) if (!browse.rows[i].items || browse.rows[i].items.length) out.push(browse.rows[i]);
+    return out;
+  }
+
+  /** The nearest row with titles from row r (1-based) on, or the chips when none is left. */
+  function browseNear(r) {
+    for (var i = r; i <= browse.rows.length; i++) if (browse.rows[i - 1].items && browse.rows[i - 1].items.length) return i;
+    for (var j = r - 1; j >= 1; j--) if (browse.rows[j - 1].items && browse.rows[j - 1].items.length) return j;
+    return 0;
+  }
+
+  function browseFocus() {
+    var sheet = $('browse');
+    if (!sheet) return;
+    var on = st.zone === Z.BROWSE, chips = sheet.children[1].children, i;
+    for (i = 0; i < chips.length; i++) setClass(chips[i], 'focus', on && bst.row === 0 && bst.chip === i);
+    // Past the screen's width the chips scroll, so the focused one is always in view.
+    var chip = chips[bst.chip], box = sheet.children[1];
+    if (chip && !rtl) box.scrollLeft = Math.max(0, chip.offsetLeft + chip.offsetWidth + 40 - box.offsetWidth);
+    var shown = browseVisible(), focused = bst.row > 0 ? browse.rows[bst.row - 1] : null, at = shown.indexOf(focused);
+    for (i = 0; i < shown.length; i++) shown[i].node.style.top = (BROWSE_TOP + i * BROWSE_ROW_H) + 'px';
+    var holder = sheet.lastChild;
+    holder.style.webkitTransform = holder.style.transform = 'translateY(' + (-Math.max(0, at) * BROWSE_ROW_H) + 'px)';
+    for (var r = 0; r < browse.rows.length; r++) {
+      var row = browse.rows[r], posters = row.strip.children;
+      for (var k = 0; k < posters.length; k++) setClass(posters[k], 'focus', on && row === focused && row.col === k);
+      slide(row.strip, -Math.max(0, row.col - 3) * POSTER_W);
+    }
+  }
+
+  function browseMove(dx, dy) {
+    if (bst.row === 0) {
+      if (dx) bst.chip = Math.max(0, Math.min(browse.chips.length - 1, bst.chip + dx));
+      else if (dy > 0) bst.row = browseNear(1);
+      return;
+    }
+    var row = browse.rows[bst.row - 1];
+    if (dx && row && row.items) { row.col = Math.max(0, Math.min(row.items.length - 1, row.col + dx)); return; }
+    if (!dy) return;
+    var shown = browseVisible(), at = shown.indexOf(row) + dy;
+    if (at < 0) { bst.row = 0; return; }
+    if (at >= shown.length || !shown[at].items) return;   // the next row hasn't come yet
+    shown[at].col = Math.min(row.col, shown[at].items.length - 1);
+    bst.row = browse.rows.indexOf(shown[at]) + 1;
+    fetchBrowseRows();
+  }
+
+  function browseActivate() {
+    if (bst.row === 0) {
+      var c = browse.chips[bst.chip];
+      if (!c) return;
+      if (c.kind) { if (c.kind === browse.kind) return; browse.kind = c.kind; }
+      else { if (c.service === browse.service) return; browse.service = c.service; }
+      browse.gen++;
+      renderBrowseChips();
+      loadBrowseRows();
+      bst.row = 0;
+      updateFocus();
+      return;
+    }
+    var row = browse.rows[bst.row - 1], p = row && row.items && row.items[row.col];
+    if (!p) return;
+    Data.browseResolve(p, function () {
+      if (st.zone !== Z.BROWSE) return;
+      var target = pickTarget(p);
+      if (!target) { toast(tr("Not on this TV's apps.")); return; }
+      openTarget(p, target);
+    });
+  }
+
+  /** The pointer focuses a chip (row 0) or a poster (row r, column i). */
+  function browseHover(node, r, i) {
+    node.onmouseover = function () {
+      if (saverOn || st.zone !== Z.BROWSE) return;
+      bst.row = r;
+      if (r === 0) bst.chip = i;
+      else browse.rows[r - 1].col = i;
+      updateFocus();
+    };
+    node.onclick = function () { node.onmouseover(); activate(); };
   }
 
   // MARK: - Home Settings
@@ -1761,13 +1959,17 @@
   function activate() {
     switch (st.zone) {
       case Z.TOP:
-        if (st.top < 3) return;
+        if (st.top < 3) { if (browseOffered()) openBrowse(TAB_KIND[st.tab]); return; }
         if (st.top === 3) { var box2 = boxTV(); if (box2) launcher(box2.id, boxLabel())(); }
         else if (st.top === 4) { st.zone = Z.SHELF; openDrawer(); st.drawer = firstPort(); updateFocus(); }
         else openSettings();
         return;
       case Z.CARDS:
+        if (st.card >= cards.length) { if (browseOffered()) openBrowse(TAB_KIND[st.tab]); return; }
         openTarget(cards[st.card], pickTarget(cards[st.card]));
+        return;
+      case Z.BROWSE:
+        browseActivate();
         return;
       case Z.SHELF:
         if (shelf[st.shelf]) launcher(shelf[st.shelf].id, shelf[st.shelf].title)();
@@ -1817,7 +2019,7 @@
     var tiles = $('tiles').children, cardNodes = $('cards').children;
     // Mirrored, the screen's left is the way forward: ← goes to the next one, and in the shelf's and the inputs' editors
     // to a later place (the rows they order run from the right). Settings' values keep their arrows.
-    if (rtl && (st.zone === Z.SHELF || st.zone === Z.CARDS || st.zone === Z.TOP || st.zone === Z.DRAWER || st.zone === Z.APPS || st.zone === Z.EDIT)) dx = -dx;
+    if (rtl && (st.zone === Z.SHELF || st.zone === Z.CARDS || st.zone === Z.TOP || st.zone === Z.DRAWER || st.zone === Z.APPS || st.zone === Z.BROWSE || st.zone === Z.EDIT)) dx = -dx;
     switch (st.zone) {
       case Z.SHELF:
         if (dx) st.shelf = Math.max(0, Math.min(shelf.length - 1, st.shelf + dx));
@@ -1828,7 +2030,7 @@
         }
         break;
       case Z.CARDS:
-        if (dx) st.card = Math.max(0, Math.min(cards.length - 1, st.card + dx));
+        if (dx) st.card = Math.max(0, Math.min(cardNodes.length - 1, st.card + dx));
         else if (dy < 0) { st.zone = Z.TOP; st.top = Data.hasKey() ? st.tab : 3; }   // TVmaze's picks have no tabs
         else if (shelf.length) { st.zone = Z.SHELF; st.shelf = nearest(tiles, centerX(cardNodes[st.card])); }
         break;
@@ -1844,6 +2046,9 @@
       case Z.DRAWER:
         if (dx) st.drawer = Math.max(0, Math.min(drawerItems.length - 1, st.drawer + dx));
         else if (dy < 0) { closeDrawer(); return; }
+        break;
+      case Z.BROWSE:
+        browseMove(dx, dy);
         break;
       case Z.APPS:
         var g = st.grid + dx + dy * 5;
@@ -1888,6 +2093,7 @@
     if (st.zone === Z.CITY) { closeCities(false); return; }
     if (st.zone === Z.KEY) { if (keyAsking) askRemoveKey(false); else closeKey(); return; }
     if (st.zone === Z.ABOUT) { closeAbout(); return; }
+    if (st.zone === Z.BROWSE) { closeBrowse(); return; }
     if (sheetOpen()) { closeSheets(); return; }
     if (st.zone === Z.DRAWER) { closeDrawer(); return; }
     if (st.zone !== Z.SHELF && shelf.length) { st.zone = Z.SHELF; updateFocus(); return; }
@@ -1897,7 +2103,7 @@
   /** The pointer focuses what it's over (the Magic Remote, or a mouse when previewing). */
   function hover(node, zone, index) {
     node.onmouseover = function () {
-      if (saverOn || (sheetOpen() !== (zone === Z.APPS || zone === Z.SETTINGS || zone === Z.EDIT || zone === Z.LANG || zone === Z.CITY || zone === Z.KEY || zone === Z.ABOUT))) return;
+      if (saverOn || (sheetOpen() !== (zone === Z.APPS || zone === Z.BROWSE || zone === Z.SETTINGS || zone === Z.EDIT || zone === Z.LANG || zone === Z.CITY || zone === Z.KEY || zone === Z.ABOUT))) return;
       if (zone === Z.DRAWER && st.zone !== Z.DRAWER) return;
       if (zone !== Z.DRAWER && st.zone === Z.DRAWER && zone !== Z.SHELF) return;
       if (zone === Z.TOP && index < 3 && !Data.hasKey()) return;   // the tabs are hidden without the picks

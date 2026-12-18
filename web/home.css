@@ -322,6 +322,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .night .card .name { color: #F5F5F7; }
 .night .card .meta { color: rgba(245, 245, 247, 0.62); }
 
+.card.see-more .img { background-color: rgba(255, 255, 255, 0.55); }
+.card.see-more .sym { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -60px 0 0 -32px; color: #1D1D1F; }
+.card.see-more .label { position: absolute; left: 0; right: 0; top: 50%; margin-top: 24px; text-align: center; font-size: 30px; font-weight: 600; color: #1D1D1F; }
+.night .card.see-more .img { background-color: rgba(255, 255, 255, 0.12); }
+.night .card.see-more .sym, .night .card.see-more .label { color: #F5F5F7; }
+
 /* Without a TMDB key (or picks yet): the date and the time instead of the cards. */
 #clock {
   position: absolute;
@@ -531,6 +537,49 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .cell .label { position: absolute; left: 0; right: 0; top: 186px; text-align: center; font-size: 24px; font-weight: 500; color: rgba(255, 255, 255, 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cell.focus .face { -webkit-transform: scale(1.08); transform: scale(1.08); box-shadow: 0 16px 34px rgba(0, 0, 0, 0.55), inset 0 0 0 2px rgba(255, 255, 255, 0.4); }
 .cell.focus .label { color: #FFF; }
+
+/* Browse: chips for the kind and the service, then a row of posters per genre. Opaque, so the rows slide under the
+   band that holds the title and the chips. */
+#browse { background: #0E0E10; }
+#browse::before { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 296px; background: #0E0E10; z-index: 1; }
+#browse h2 { z-index: 2; }
+#browse .chips { position: absolute; left: 80px; right: 80px; top: 170px; height: 64px; white-space: nowrap; overflow: hidden; z-index: 2; }
+.chip {
+  display: inline-block;
+  height: 56px;
+  margin: 4px 10px 4px 0;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.7);
+  font-family: inherit;
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 56px;
+  -webkit-transition: -webkit-transform 0.15s, background-color 0.15s;
+  transition: transform 0.15s, background-color 0.15s;
+}
+.chip.gap { margin-left: 40px; }
+.chip.on { background: rgba(255, 255, 255, 0.24); color: #FFF; font-weight: 600; }
+.chip.focus { background: #F5F5F7; color: #1D1D1F; -webkit-transform: scale(1.08); transform: scale(1.08); }
+.browse-rows { position: absolute; left: 0; top: 0; width: 1920px; z-index: 0; -webkit-transition: -webkit-transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.brow { position: absolute; left: 0; width: 1920px; height: 400px; }
+.brow.empty { display: none; }
+.blabel { position: absolute; left: 80px; top: 0; font-size: 30px; font-weight: 600; color: #F5F5F7; }
+.strip { position: absolute; left: 80px; top: 52px; width: 1760px; height: 340px; -webkit-transition: -webkit-transform 0.24s cubic-bezier(0.2, 0.9, 0.3, 1); transition: transform 0.24s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.poster { position: absolute; top: 0; width: 200px; height: 300px; -webkit-transition: -webkit-transform 0.19s cubic-bezier(0.2, 0.9, 0.3, 1.2); transition: transform 0.19s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+.poster.wait { border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
+.poster .img { position: absolute; left: 0; top: 0; width: 200px; height: 300px; border-radius: 14px; background-color: #2C2C2E; background-size: cover; background-position: center; }
+.poster .name { position: absolute; left: 0; top: 310px; width: 200px; font-size: 22px; font-weight: 500; color: rgba(255, 255, 255, 0.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.poster.focus { -webkit-transform: scale(1.08); transform: scale(1.08); z-index: 2; }
+.poster.focus .img { box-shadow: 0 16px 34px rgba(0, 0, 0, 0.6), inset 0 0 0 3px rgba(255, 255, 255, 0.85); }
+.poster.focus .name { color: #FFF; }
+.rtl #browse .chips { left: 80px; right: 80px; text-align: right; }
+.rtl .chip { margin: 4px 0 4px 10px; }
+.rtl .chip.gap { margin-left: 10px; margin-right: 40px; }
+.rtl .blabel { left: auto; right: 80px; }
+.rtl .strip { left: auto; right: 80px; }
 
 #settings .box, #shelfedit .box, #langpick .box, #citypick .box, #keypick .box, #about .box {
   position: absolute;
