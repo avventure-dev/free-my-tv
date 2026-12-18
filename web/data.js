@@ -1085,19 +1085,29 @@ var Data = (function () {
     });
   }
 
-  /** TMDB's request for one row: the most popular on `serviceKey` ('' for all the TV's services) in that genre. */
-  function browsePath(kind, serviceKey, row, ids) {
+  /**
+   * TMDB's request for one row: on `serviceKey` ('' for all the TV's services), in that genre or keyword, in `opts.sort`
+   * order ('popular', the default; 'top', the best rated with enough votes to mean it; 'new', the latest released) and
+   * at least `opts.rating` out of 10 when given.
+   */
+  function browsePath(kind, serviceKey, row, ids, opts) {
     var providers = [];
     for (var k in ids) if (ids.hasOwnProperty(k) && (!serviceKey || k === serviceKey)) providers = providers.concat(ids[k]);
     if (!providers.length) return '';
+    opts = opts || {};
     var keyword = typeof row === 'string' && row.charAt(0) === 'k';
     var out = (Prefs.hideAnimation() ? [ANIMATION] : []).concat(KIDS ? KIDS_OUT : []);
+    var released = kind === 'movie' ? 'primary_release_date' : 'first_air_date';
+    var votes = kind === 'movie' ? 20 : 10, sort = 'popularity.desc', extra = '';
+    if (opts.sort === 'top') { sort = 'vote_average.desc'; votes = kind === 'movie' ? 300 : 150; }
+    else if (opts.sort === 'new') { sort = released + '.desc'; extra = '&' + released + '.lte=' + day(0); }
+    if (opts.rating > 0) { extra += '&vote_average.gte=' + opts.rating; votes = Math.max(votes, 50); }
     return '/discover/' + kind + '?language=' + lang() + '&watch_region=' + REGION
-        + '&with_watch_monetization_types=flatrate&include_adult=false&sort_by=popularity.desc'
+        + '&with_watch_monetization_types=flatrate&include_adult=false&sort_by=' + sort
         + '&with_watch_providers=' + encodeURIComponent(providers.join('|'))
         + (keyword ? '&with_keywords=' + row.slice(1) : '&with_genres=' + row)
         + (out.length ? '&without_genres=' + out.join(',') : '')
-        + (kind === 'movie' ? '&vote_count.gte=20' : '&vote_count.gte=10')
+        + '&vote_count.gte=' + votes + extra
         + (KIDS && kind === 'movie' ? '&certification_country=BR&certification.lte=10' : '');
   }
 
@@ -1105,10 +1115,10 @@ var Data = (function () {
    * done(err, titles): a row of the Browse sheet, up to 20 titles with a poster. With one service picked, each title
    * already knows its app; with all of them, browseResolve finds it when the title is opened.
    */
-  function browseRow(kind, serviceKey, row, done) {
+  function browseRow(kind, serviceKey, row, opts, done) {
     browseProviders(function (err, ids) {
       if (err) { done(err); return; }
-      var path = browsePath(kind, serviceKey, row, ids);
+      var path = browsePath(kind, serviceKey, row, ids, opts);
       if (!path) { done(null, []); return; }
       var hit = browseCache[path];
       if (hit && Date.now() - hit.at < BROWSE_KEPT) { done(null, hit.list); return; }

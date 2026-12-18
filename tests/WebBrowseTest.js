@@ -96,7 +96,7 @@ expect(rows.some(function (r) { return r.id === 16; }), true, 'Animation listed'
 
 // A row for all services: every service's providers, the genre, by subscription; titles without a poster stay out.
 var items = null;
-t.Data.browseRow('movie', '', 28, function (err, list) { items = list; });
+t.Data.browseRow('movie', '', 28, null, function (err, list) { items = list; });
 t.settle();
 var url = t.requests.filter(function (u) { return u.indexOf('/discover/movie') >= 0; })[0];
 expect(param(url, 'with_watch_providers'), '8|307', 'all services: Netflix and Globoplay, not a channel inside Prime');
@@ -113,21 +113,21 @@ expect(items[0].app, 'globoplay', 'resolved to Globoplay');
 
 // One service picked: only its providers, and the titles already know their app. Asked once, then kept.
 var one = null, before = t.requests.length;
-t.Data.browseRow('movie', 'netflix', 'k6075', function (err, list) { one = list; });
+t.Data.browseRow('movie', 'netflix', 'k6075', null, function (err, list) { one = list; });
 t.settle();
 var url2 = t.requests[t.requests.length - 1];
 expect(param(url2, 'with_watch_providers'), '8', 'Netflix only');
 expect(param(url2, 'with_keywords'), '6075', 'Sports as a keyword');
 expect(param(url2, 'with_genres'), null, 'no genre for the keyword row');
 expect(one[0].app, 'netflix', 'Netflix row: app known');
-t.Data.browseRow('movie', 'netflix', 'k6075', function () {});
+t.Data.browseRow('movie', 'netflix', 'k6075', null, function () {});
 t.settle();
 expect(t.requests.length, before + 1, 'the same row again: from memory');
 
 // Cartoons and anime off: no Animation row, and every row leaves it out.
 var noAnim = run([NETFLIX], {hideAnimation: true}), rows2 = null;
 noAnim.Data.browseGenres('movie', function (list) { rows2 = list; });
-noAnim.Data.browseRow('tv', '', 18, function () {});
+noAnim.Data.browseRow('tv', '', 18, null, function () {});
 noAnim.settle();
 expect(rows2.some(function (r) { return r.id === 16; }), false, 'no Animation row');
 var url3 = noAnim.requests.filter(function (u) { return u.indexOf('/discover/tv') >= 0; })[0];
@@ -135,10 +135,25 @@ expect(param(url3, 'without_genres'), '16', 'Animation left out of the rows');
 
 // No streaming app TMDB knows: no services and empty rows, without asking TMDB for titles.
 var bare = run([YOUTUBE]), empty = null;
-bare.Data.browseRow('movie', '', 28, function (err, list) { empty = list; });
+bare.Data.browseRow('movie', '', 28, null, function (err, list) { empty = list; });
 bare.settle();
 expect(empty.length, 0, 'no services: empty row');
 expect(bare.requests.some(function (u) { return u.indexOf('/discover/') >= 0; }), false, 'no discover request');
+
+
+// Best rated, at least 7: the best rated first, only titles with enough votes to mean it.
+var sorted = run([NETFLIX]);
+sorted.Data.browseRow('movie', '', 35, {sort: 'top', rating: 7}, function () {});
+sorted.Data.browseRow('tv', '', 18, {sort: 'new'}, function () {});
+sorted.settle();
+var top = sorted.requests.filter(function (u) { return u.indexOf('/discover/movie') >= 0; })[0];
+expect(param(top, 'sort_by'), 'vote_average.desc', 'top rated: by rating');
+expect(param(top, 'vote_average.gte'), '7', 'at least 7');
+expect(param(top, 'vote_count.gte'), '300', 'top rated movies: enough votes');
+var recent = sorted.requests.filter(function (u) { return u.indexOf('/discover/tv') >= 0; })[0];
+expect(param(recent, 'sort_by'), 'first_air_date.desc', 'recent shows: by first air date');
+expect(/first_air_date\.lte=\d{4}-\d\d-\d\d/.test(recent), true, 'recent: already released');
+expect(param(recent, 'vote_average.gte'), null, 'no rating asked: no rating filter');
 
 if (failures) process.exit(1);
 console.log('WebBrowseTest: all checks passed.');

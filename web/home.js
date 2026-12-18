@@ -956,11 +956,15 @@
     updateFocus();
   }
 
-  // MARK: - Browse: more titles, by streaming service and genre
+  // MARK: - Browse: more titles, by streaming service, genre and rating
 
-  var BROWSE_TOP = 300, BROWSE_ROW_H = 400, POSTER_W = 230;
-  var browse = {kind: 'movie', service: '', services: [], chips: [], rows: [], gen: 0, opened: 0, failed: false};
-  var bst = {row: 1, chip: 0};   // row 0 is the chips; row r > 0 is browse.rows[r - 1], each keeping its own column
+  // Three lines of chips (kind and rating, services, genres), then the rows of posters.
+  var CHIP_LINES = 3, BROWSE_TOP = 346, BROWSE_ROW_H = 372, POSTER_W = 206;
+  var RATINGS = [0, 6, 7, 8];
+  var browse = {kind: 'movie', service: '', rating: 0, genre: '', services: [], genres: [], lines: [[], [], []], rows: [], gen: 0, opened: 0, failed: false};
+  // Row r < CHIP_LINES is a line of chips (its focused chip in chip[r]); from there on browse.rows[r - CHIP_LINES],
+  // each keeping its own column.
+  var bst = {row: CHIP_LINES, chip: [0, 0, 0]};
 
   /** With a TMDB key (the picks come from TMDB): TVmaze's picks have no genres or services to browse. */
   function browseOffered() { return Data.hasKey() && !Data.showsOnly(); }
@@ -968,13 +972,16 @@
   function openBrowse(kind) {
     browse.kind = kind || 'movie';
     browse.service = '';
+    browse.rating = 0;
+    browse.genre = '';
     browse.services = [];
+    browse.genres = [];
     $('browse').firstChild.textContent = tr('Explore');
     st.zone = Z.BROWSE;
     setClass($('browse'), 'open', true);
     var opened = ++browse.opened;
-    browse.gen++;
-    bst.chip = browse.kind === 'tv' ? 1 : 0;
+    bst.chip = [browse.kind === 'tv' ? 1 : 0, 0, 0];
+    bst.row = CHIP_LINES;
     renderBrowseChips();
     Data.browseServices(function (err, list) {
       if (opened !== browse.opened || st.zone !== Z.BROWSE) return;
@@ -991,34 +998,68 @@
     updateFocus();
   }
 
-  /** Movies and Shows, then All services and each of the TV's services: OK picks one of each group. */
+  /**
+   * Movies and Shows, then the least rating; All services and each of the TV's services; All genres and each genre.
+   * OK picks one in its group.
+   */
   function renderBrowseChips() {
-    var holder = $('browse').children[1];
-    holder.innerHTML = '';
-    browse.chips = [{kind: 'movie', label: tr('Movies')}, {kind: 'tv', label: tr('Shows')}, {service: '', label: tr('All services')}];
-    for (var s = 0; s < browse.services.length; s++) browse.chips.push({service: browse.services[s].key, label: I18N.name(browse.services[s].name)});
-    for (var i = 0; i < browse.chips.length; i++) {
-      var c = browse.chips[i], node = el('button', 'chip' + (i === 2 ? ' gap' : ''), holder, c.label);
-      setClass(node, 'on', c.kind ? c.kind === browse.kind : c.service === browse.service);
-      browseHover(node, 0, i);
+    var star = '\u2605 ';
+    var kindLine = [{kind: 'movie', label: tr('Movies')}, {kind: 'tv', label: tr('Shows')}];
+    for (var r = 0; r < RATINGS.length; r++) {
+      kindLine.push({rating: RATINGS[r], gap: r === 0, label: RATINGS[r] ? star + I18N.digits(RATINGS[r] + '+') : tr('Any rating')});
     }
-    bst.chip = Math.min(bst.chip, browse.chips.length - 1);
+    var serviceLine = [{service: '', label: tr('All services')}];
+    for (var s = 0; s < browse.services.length; s++) serviceLine.push({service: browse.services[s].key, label: I18N.name(browse.services[s].name)});
+    var genreLine = [{genre: '', label: tr('All genres')}];
+    for (var g = 0; g < browse.genres.length; g++) genreLine.push({genre: browse.genres[g].id, label: browse.genres[g].name});
+    browse.lines = [kindLine, serviceLine, genreLine];
+    var holders = $('browse').children[1].children;
+    for (var l = 0; l < CHIP_LINES; l++) {
+      holders[l].innerHTML = '';
+      for (var i = 0; i < browse.lines[l].length; i++) {
+        var c = browse.lines[l][i], node = el('button', 'chip' + (c.gap ? ' gap' : ''), holders[l], c.label);
+        setClass(node, 'on', chipOn(c));
+        browseHover(node, l, i);
+      }
+      bst.chip[l] = Math.min(bst.chip[l], browse.lines[l].length - 1);
+    }
   }
 
-  /** The genre rows for the kind and service picked, emptied and asked for again. */
+  function chipOn(c) {
+    if (c.kind) return c.kind === browse.kind;
+    if (c.rating !== undefined) return c.rating === browse.rating;
+    if (c.service !== undefined) return c.service === browse.service;
+    return c.genre === browse.genre;
+  }
+
+  /**
+   * The rows for what's picked, emptied and asked for again: a row per genre (the most popular), or with a genre picked,
+   * its most popular, best rated and latest titles.
+   */
   function loadBrowseRows() {
-    var mine = browse.gen, holder = $('browse').lastChild;
+    var mine = ++browse.gen, holder = $('browse').lastChild;
     holder.innerHTML = '';
     browse.rows = [];
     browse.failed = false;
-    bst.row = 1;
     Data.browseGenres(browse.kind, function (genres) {
       if (mine !== browse.gen) return;
-      for (var g = 0; g < genres.length; g++) {
-        var row = {id: genres[g].id, items: null, col: 0, node: el('div', 'brow', holder)};
-        el('div', 'blabel', row.node, genres[g].name);
+      browse.genres = genres;
+      renderBrowseChips();
+      var picked = null;
+      for (var i = 0; i < genres.length; i++) if (genres[i].id === browse.genre) picked = genres[i];
+      var specs = [];
+      if (picked) {
+        specs = [{id: picked.id, sort: 'popular', name: tr('Most popular')}, {id: picked.id, sort: 'top', name: tr('Top rated')},
+          {id: picked.id, sort: 'new', name: tr('Recently released')}];
+      } else {
+        browse.genre = '';
+        for (var g = 0; g < genres.length; g++) specs.push({id: genres[g].id, sort: 'popular', name: genres[g].name});
+      }
+      for (var k = 0; k < specs.length; k++) {
+        var row = {id: specs[k].id, sort: specs[k].sort, items: null, col: 0, node: el('div', 'brow', holder)};
+        el('div', 'blabel', row.node, specs[k].name);
         row.strip = el('div', 'strip', row.node);
-        for (var k = 0; k < 7; k++) startAt(el('div', 'poster wait', row.strip), k * POSTER_W);
+        for (var w = 0; w < 8; w++) startAt(el('div', 'poster wait', row.strip), w * POSTER_W);
         browse.rows.push(row);
       }
       fetchBrowseRows();
@@ -1028,24 +1069,25 @@
 
   /** The rows around the focused one, as they come into view: a TMDB request each, kept for 6 hours. */
   function fetchBrowseRows() {
-    var mine = browse.gen, at = browseVisible().indexOf(bst.row - 1);
-    var want = browseVisible().slice(Math.max(0, at), Math.max(0, at) + 3);
+    var mine = browse.gen, shown = browseVisible(), at = Math.max(0, shown.indexOf(browse.rows[bst.row - CHIP_LINES]));
+    var want = shown.slice(at, at + 3);
     for (var i = 0; i < want.length; i++) {
       (function (row) {
         if (row.items || row.asked) return;
         row.asked = true;
-        Data.browseRow(browse.kind, browse.service, row.id, function (err, list) {
+        Data.browseRow(browse.kind, browse.service, row.id, {sort: row.sort, rating: browse.rating}, function (err, list) {
           if (mine !== browse.gen) return;
           row.items = err ? [] : list;
           if (err && !browse.failed) { browse.failed = true; toast(trf("Couldn't reach TMDB: {error}", {error: err.message})); }
           fillBrowseRow(row);
-          var at = bst.row > 0 && browse.rows[bst.row - 1];
-          if (at && at.items && !at.items.length) bst.row = browseNear(bst.row);   // the focused row came back empty
+          var focused = browse.rows[bst.row - CHIP_LINES];
+          if (focused && focused.items && !focused.items.length) bst.row = browseNear(bst.row);   // it came back empty
           updateFocus();
           fetchBrowseRows();   // an empty row moved the next ones into view
         });
       })(want[i]);
     }
+    if (!shown.length && browse.rows.length && bst.row >= CHIP_LINES) bst.row = CHIP_LINES - 1;   // nothing at all: back to the chips
   }
 
   function fillBrowseRow(row) {
@@ -1056,7 +1098,7 @@
       startAt(node, i * POSTER_W);
       el('div', 'img', node).style.backgroundImage = 'url(' + Data.image(p.poster, 'w342') + ')';
       el('div', 'name', node, I18N.name(p.title));
-      browseHover(node, browse.rows.indexOf(row) + 1, i);
+      browseHover(node, browse.rows.indexOf(row) + CHIP_LINES, i);
     }
   }
 
@@ -1067,22 +1109,26 @@
     return out;
   }
 
-  /** The nearest row with titles from row r (1-based) on, or the chips when none is left. */
+  /** The nearest row with titles from row r on, or the last line of chips when none is left. */
   function browseNear(r) {
-    for (var i = r; i <= browse.rows.length; i++) if (browse.rows[i - 1].items && browse.rows[i - 1].items.length) return i;
-    for (var j = r - 1; j >= 1; j--) if (browse.rows[j - 1].items && browse.rows[j - 1].items.length) return j;
-    return 0;
+    var n = browse.rows.length + CHIP_LINES;
+    for (var i = Math.max(r, CHIP_LINES); i < n; i++) if (browse.rows[i - CHIP_LINES].items && browse.rows[i - CHIP_LINES].items.length) return i;
+    for (var j = Math.min(r, n) - 1; j >= CHIP_LINES; j--) if (browse.rows[j - CHIP_LINES].items && browse.rows[j - CHIP_LINES].items.length) return j;
+    return CHIP_LINES - 1;
   }
 
   function browseFocus() {
     var sheet = $('browse');
     if (!sheet) return;
-    var on = st.zone === Z.BROWSE, chips = sheet.children[1].children, i;
-    for (i = 0; i < chips.length; i++) setClass(chips[i], 'focus', on && bst.row === 0 && bst.chip === i);
-    // Past the screen's width the chips scroll, so the focused one is always in view.
-    var chip = chips[bst.chip], box = sheet.children[1];
-    if (chip && !rtl) box.scrollLeft = Math.max(0, chip.offsetLeft + chip.offsetWidth + 40 - box.offsetWidth);
-    var shown = browseVisible(), focused = bst.row > 0 ? browse.rows[bst.row - 1] : null, at = shown.indexOf(focused);
+    var on = st.zone === Z.BROWSE, lines = sheet.children[1].children, i;
+    for (var l = 0; l < lines.length; l++) {
+      var chips = lines[l].children;
+      for (i = 0; i < chips.length; i++) setClass(chips[i], 'focus', on && bst.row === l && bst.chip[l] === i);
+      // Past the screen's width a line scrolls, so its focused chip is always in view.
+      var chip = chips[bst.chip[l]];
+      if (chip && !rtl) lines[l].scrollLeft = Math.max(0, chip.offsetLeft + chip.offsetWidth + 40 - lines[l].offsetWidth);
+    }
+    var shown = browseVisible(), focused = bst.row >= CHIP_LINES ? browse.rows[bst.row - CHIP_LINES] : null, at = shown.indexOf(focused);
     for (i = 0; i < shown.length; i++) shown[i].node.style.top = (BROWSE_TOP + i * BROWSE_ROW_H) + 'px';
     var holder = sheet.lastChild;
     holder.style.webkitTransform = holder.style.transform = 'translateY(' + (-Math.max(0, at) * BROWSE_ROW_H) + 'px)';
@@ -1094,36 +1140,38 @@
   }
 
   function browseMove(dx, dy) {
-    if (bst.row === 0) {
-      if (dx) bst.chip = Math.max(0, Math.min(browse.chips.length - 1, bst.chip + dx));
-      else if (dy > 0) bst.row = browseNear(1);
+    if (bst.row < CHIP_LINES) {
+      var line = bst.row;
+      if (dx) bst.chip[line] = Math.max(0, Math.min(browse.lines[line].length - 1, bst.chip[line] + dx));
+      else if (dy < 0 && line > 0) bst.row = line - 1;
+      else if (dy > 0) bst.row = line < CHIP_LINES - 1 ? line + 1 : browseNear(CHIP_LINES);
       return;
     }
-    var row = browse.rows[bst.row - 1];
+    var row = browse.rows[bst.row - CHIP_LINES];
     if (dx && row && row.items) { row.col = Math.max(0, Math.min(row.items.length - 1, row.col + dx)); return; }
     if (!dy) return;
     var shown = browseVisible(), at = shown.indexOf(row) + dy;
-    if (at < 0) { bst.row = 0; return; }
+    if (at < 0) { bst.row = CHIP_LINES - 1; return; }
     if (at >= shown.length || !shown[at].items) return;   // the next row hasn't come yet
     shown[at].col = Math.min(row.col, shown[at].items.length - 1);
-    bst.row = browse.rows.indexOf(shown[at]) + 1;
+    bst.row = browse.rows.indexOf(shown[at]) + CHIP_LINES;
     fetchBrowseRows();
   }
 
   function browseActivate() {
-    if (bst.row === 0) {
-      var c = browse.chips[bst.chip];
-      if (!c) return;
-      if (c.kind) { if (c.kind === browse.kind) return; browse.kind = c.kind; }
-      else { if (c.service === browse.service) return; browse.service = c.service; }
-      browse.gen++;
+    if (bst.row < CHIP_LINES) {
+      var c = browse.lines[bst.row][bst.chip[bst.row]];
+      if (!c || chipOn(c)) return;
+      if (c.kind) { browse.kind = c.kind; browse.genre = ''; bst.chip[2] = 0; }   // movies and shows have other genres
+      else if (c.rating !== undefined) browse.rating = c.rating;
+      else if (c.service !== undefined) browse.service = c.service;
+      else browse.genre = c.genre;
       renderBrowseChips();
       loadBrowseRows();
-      bst.row = 0;
       updateFocus();
       return;
     }
-    var row = browse.rows[bst.row - 1], p = row && row.items && row.items[row.col];
+    var row = browse.rows[bst.row - CHIP_LINES], p = row && row.items && row.items[row.col];
     if (!p) return;
     Data.browseResolve(p, function () {
       if (st.zone !== Z.BROWSE) return;
@@ -1133,13 +1181,13 @@
     });
   }
 
-  /** The pointer focuses a chip (row 0) or a poster (row r, column i). */
+  /** The pointer focuses a chip (a line r < CHIP_LINES) or a poster (row r, column i). */
   function browseHover(node, r, i) {
     node.onmouseover = function () {
       if (saverOn || st.zone !== Z.BROWSE) return;
       bst.row = r;
-      if (r === 0) bst.chip = i;
-      else browse.rows[r - 1].col = i;
+      if (r < CHIP_LINES) bst.chip[r] = i;
+      else browse.rows[r - CHIP_LINES].col = i;
       updateFocus();
     };
     node.onclick = function () { node.onmouseover(); activate(); };
